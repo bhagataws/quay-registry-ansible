@@ -1,0 +1,169 @@
+---
+- name: Initialize repository listing for {{ quay_target_organization }}
+  ansible.builtin.set_fact:
+    _quay_repository_list: []
+
+- name: List every repository in {{ quay_target_organization }}
+  ansible.builtin.include_tasks: list_repositories.yml
+  vars:
+    quay_repository_page_token: ""
+
+- name: Grant the team read permission on existing repositories
+  ansible.builtin.uri:
+    url: >-
+      {{ quay_api_url | regex_replace('/+$', '') }}/api/v1/repository/{{ quay_target_organization | urlencode }}/{{ item.name }}/permissions/team/{{ quay_team_name | urlencode }}
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    body_format: json
+    body:
+      role: read
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code:
+      - 200
+      - 201
+  loop: "{{ _quay_repository_list }}"
+  loop_control:
+    label: "{{ quay_target_organization }}/{{ item.name }}"
+  register: quay_repository_permission_results
+  failed_when: false
+  no_log: true
+
+- name: Check repository permission responses
+  ansible.builtin.assert:
+    that:
+      - item.status | default(0) in [200, 201]
+    fail_msg: >-
+      Could not grant read permission to team {{ quay_team_name }} on
+      {{ quay_target_organization }}/{{ item.item.name }}
+      (HTTP {{ item.status | default('no response') }}).
+      Verify the token can administer repository permissions.
+  loop: "{{ quay_repository_permission_results.results }}"
+  loop_control:
+    label: "{{ quay_target_organization }}/{{ item.item.name }}"
+
+- name: Get default repository permissions for {{ quay_target_organization }}
+  ansible.builtin.uri:
+    url: >-
+      {{ quay_api_url | regex_replace('/+$', '') }}/api/v1/organization/{{ quay_target_organization | urlencode }}/prototypes
+    method: GET
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code: 200
+  register: quay_default_permissions_response
+  failed_when: false
+  no_log: true
+
+- name: Check default permission response for {{ quay_target_organization }}
+  ansible.builtin.assert:
+    that:
+      - quay_default_permissions_response.status | default(0) == 200
+      - quay_default_permissions_response.json is defined
+      - quay_default_permissions_response.json.prototypes is defined
+      - quay_default_permissions_response.json.prototypes is sequence
+    fail_msg: >-
+      Could not list default repository permissions in organization
+      {{ quay_target_organization }}
+      (HTTP {{ quay_default_permissions_response.status | default('no response') }}).
+
+- name: Find the team default permission for {{ quay_target_organization }}
+  ansible.builtin.set_fact:
+    _quay_matching_team_prototypes: >-
+      {{
+        quay_default_permissions_response.json.prototypes
+        | selectattr('delegate.name', 'defined')
+        | selectattr('delegate.name', 'equalto', quay_team_name)
+        | selectattr('delegate.kind', 'equalto', 'team')
+        | list
+      }}
+
+- name: Select an organization-wide default permission for {{ quay_target_organization }}
+  ansible.builtin.set_fact:
+    _quay_global_team_prototypes: >-
+      {{
+        (
+          _quay_matching_team_prototypes
+          | selectattr('activating_user', 'undefined')
+          | list
+        )
+        +
+        (
+          _quay_matching_team_prototypes
+          | selectattr('activating_user', 'none')
+          | list
+        )
+      }}
+
+- name: Create a default read permission for future repositories
+  ansible.builtin.uri:
+    url: >-
+      {{ quay_api_url | regex_replace('/+$', '') }}/api/v1/organization/{{ quay_target_organization | urlencode }}/prototypes
+    method: POST
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    body_format: json
+    body:
+      delegate:
+        name: "{{ quay_team_name }}"
+        kind: team
+      role: read
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code:
+      - 200
+      - 201
+  register: quay_create_default_permission_response
+  failed_when: false
+  no_log: true
+  when: _quay_global_team_prototypes | length == 0
+
+- name: Check default permission creation response
+  ansible.builtin.assert:
+    that:
+      - quay_create_default_permission_response.status | default(0) in [200, 201]
+    fail_msg: >-
+      Could not create the default read permission for team {{ quay_team_name }}
+      in {{ quay_target_organization }}
+      (HTTP {{ quay_create_default_permission_response.status | default('no response') }}).
+  when: _quay_global_team_prototypes | length == 0
+
+- name: Update the existing default permission to read-only
+  ansible.builtin.uri:
+    url: >-
+      {{ quay_api_url | regex_replace('/+$', '') }}/api/v1/organization/{{ quay_target_organization | urlencode }}/prototypes/{{ _quay_global_team_prototypes[0].id | urlencode }}
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    body_format: json
+    body:
+      role: read
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code:
+      - 200
+      - 201
+  register: quay_update_default_permission_response
+  failed_when: false
+  no_log: true
+  when:
+    - _quay_global_team_prototypes | length > 0
+    - _quay_global_team_prototypes[0].role != 'read'
+
+- name: Check default permission update response
+  ansible.builtin.assert:
+    that:
+      - quay_update_default_permission_response.status | default(0) in [200, 201]
+    fail_msg: >-
+      Could not set the default permission for team {{ quay_team_name }} to read
+      in {{ quay_target_organization }}
+      (HTTP {{ quay_update_default_permission_response.status | default('no response') }}).
+  when:
+    - _quay_global_team_prototypes | length > 0
+    - _quay_global_team_prototypes[0].role != 'read'

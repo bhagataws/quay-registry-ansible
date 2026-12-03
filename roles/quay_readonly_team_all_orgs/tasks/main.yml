@@ -1,0 +1,163 @@
+---
+- name: Validate Quay role settings
+  ansible.builtin.assert:
+    that:
+      - quay_api_url | length > 0
+      - quay_api_token | length > 0
+      - quay_organizations is sequence
+      - quay_organizations is not string
+      - quay_team_members is sequence
+      - quay_team_members is not string
+    fail_msg: >-
+      Set quay_api_url and quay_api_token, and provide lists for
+      quay_organizations and quay_team_members.
+
+- name: Validate the Quay token and get the authenticated user's profile
+  ansible.builtin.uri:
+    url: "{{ quay_api_url | regex_replace('/+$', '') }}/api/v1/user/"
+    method: GET
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code: 200
+  register: quay_user_response
+  failed_when: false
+  no_log: true
+
+- name: Check Quay token validation response
+  ansible.builtin.assert:
+    that:
+      - quay_user_response.status | default(0) == 200
+    fail_msg: >-
+      Quay token validation failed for {{ quay_api_url }}
+      (HTTP {{ quay_user_response.status | default('no response') }}).
+      {% if quay_user_response.status | default(0) == 401 %}
+      Quay rejected the bearer token. Check that QUAY_API_TOKEN is set to the
+      complete, current token.
+      {% elif quay_user_response.status | default(0) == 403 %}
+      Quay denied this request. Verify the token is valid and has the required
+      Quay API scopes/permissions.
+      {% else %}
+      Check the Quay URL, network connectivity, TLS certificate settings, and
+      API availability.
+      {% endif %}
+
+- name: Check organization discovery response
+  ansible.builtin.assert:
+    that:
+      - quay_user_response.json is defined
+      - quay_user_response.json.organizations is defined
+      - quay_user_response.json.organizations is sequence
+    fail_msg: >-
+      The token was accepted, but Quay's /api/v1/user/ response did not include
+      an organizations list. Set quay_organizations explicitly or check the
+      response format for this Quay version.
+  when: quay_organizations | length == 0
+
+- name: Select organizations administered by the authenticated Quay user
+  ansible.builtin.set_fact:
+    _quay_readonly_team_organizations: >-
+      {{
+        (
+          quay_organizations
+          if quay_organizations | length > 0
+          else
+          (
+            quay_user_response.json.organizations
+            | selectattr('is_org_admin', 'defined')
+            | selectattr('is_org_admin', 'equalto', true)
+            | map(attribute='name')
+            | list
+          )
+        )
+        | unique
+        | list
+      }}
+
+- name: Require at least one target organization
+  ansible.builtin.assert:
+    that:
+      - _quay_readonly_team_organizations | length > 0
+    fail_msg: >-
+      No target organizations were found. Set quay_organizations explicitly,
+      or use a Quay account that administers at least one organization.
+
+- name: Ensure the read-only team exists in every target organization
+  ansible.builtin.uri:
+    url: >-
+      {{ quay_api_url | regex_replace('/+$', '') }}/api/v1/organization/{{ item | urlencode }}/team/{{ quay_team_name | urlencode }}
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    body_format: json
+    body:
+      role: member
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code:
+      - 200
+      - 201
+  loop: "{{ _quay_readonly_team_organizations }}"
+  loop_control:
+    label: "{{ item }}"
+  register: quay_team_results
+  failed_when: false
+  no_log: true
+
+- name: Check team creation responses
+  ansible.builtin.assert:
+    that:
+      - item.status | default(0) in [200, 201]
+    fail_msg: >-
+      Could not create or update team {{ quay_team_name }} in organization
+      {{ item.item }} (HTTP {{ item.status | default('no response') }}).
+      Verify the token can administer this organization.
+  loop: "{{ quay_team_results.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+- name: Grant read access to existing and future repositories
+  ansible.builtin.include_tasks: grant_org_repository_access.yml
+  loop: "{{ _quay_readonly_team_organizations }}"
+  loop_control:
+    loop_var: quay_target_organization
+    label: "{{ quay_target_organization }}"
+
+- name: Add requested users to the read-only team
+  ansible.builtin.uri:
+    url: >-
+      {{ quay_api_url | regex_replace('/+$', '') }}/api/v1/organization/{{ item.0 | urlencode }}/team/{{ quay_team_name | urlencode }}/members/{{ item.1 | urlencode }}
+    method: PUT
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    body_format: json
+    body: {}
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code:
+      - 200
+      - 201
+  loop: "{{ _quay_readonly_team_organizations | product(quay_team_members) | list }}"
+  loop_control:
+    label: "{{ item.0 }}:{{ item.1 }}"
+  register: quay_member_results
+  failed_when: false
+  no_log: true
+  when: quay_team_members | length > 0
+
+- name: Check team membership responses
+  ansible.builtin.assert:
+    that:
+      - item.status | default(0) in [200, 201]
+    fail_msg: >-
+      Could not add {{ item.item.1 }} to team {{ quay_team_name }} in
+      organization {{ item.item.0 }} (HTTP {{ item.status | default('no response') }}).
+      Verify the user exists and the token can administer team membership.
+  loop: "{{ quay_member_results.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.0 }}:{{ item.item.1 }}"
+  when: quay_team_members | length > 0

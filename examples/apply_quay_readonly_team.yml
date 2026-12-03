@@ -1,0 +1,14 @@
+---
+- name: Provide pull-only team access to Quay organizations
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    quay_api_url: "https://quay-crc.cafeco.in"
+    quay_api_token: "{{ lookup('ansible.builtin.env', 'QUAY_API_TOKEN') }}"
+    # Optional: list scanner users/robot accounts to add to each team.
+    quay_team_members: []
+    # Optional: set an explicit organization list instead of API discovery.
+    quay_organizations: []
+  roles:
+    - quay_readonly_team_all_orgs

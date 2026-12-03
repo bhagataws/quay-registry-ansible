@@ -1,0 +1,8 @@
+---
+quay_api_url: "https://quay-crc.cafeco.in"
+quay_api_token: ""
+quay_api_validate_certs: true
+
+quay_team_name: quay-wiz
+quay_team_members: []
+quay_organizations: []

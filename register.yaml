@@ -1,0 +1,71 @@
+apiVersion: quay.redhat.com/v1
+kind: QuayRegistry
+metadata:
+  name: quay-registry
+  namespace: quay-registry
+spec:
+  configBundleSecret: quay-config
+
+  components:
+
+    # Main Quay application
+    - kind: quay
+      managed: true
+      overrides:
+        replicas: 1
+        resources:
+          requests:
+            cpu: "2"
+            memory: "6Gi"
+          limits:
+            cpu: "3"
+            memory: "8Gi"
+
+    # Internal database
+    - kind: postgres
+      managed: true
+      overrides:
+        resources:
+          requests:
+            cpu: "250m"
+            memory: "512Mi"
+          limits:
+            cpu: "1"
+            memory: "1Gi"
+
+    # Disable image vulnerability scanning
+    - kind: clair
+      managed: false
+
+    # Redis dependency
+    - kind: redis
+      managed: true
+
+    # Disable autoscaling
+    - kind: horizontalpodautoscaler
+      managed: false
+
+    # External GCS storage
+    - kind: objectstorage
+      managed: false
+
+    # OpenShift route
+    - kind: route
+      managed: true
+
+    # Disable repository mirroring
+    - kind: mirror
+      managed: false
+
+    # Disable monitoring components
+    - kind: monitoring
+      managed: false
+
+    - kind: tls
+      managed: false
+      secretRef:
+        name: my-tls-secret
+
+    # No Clair database required
+    - kind: clairpostgres
+      managed: false

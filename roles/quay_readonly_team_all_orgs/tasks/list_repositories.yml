@@ -1,0 +1,40 @@
+---
+- name: Fetch a page of repositories from {{ quay_target_organization }}
+  ansible.builtin.uri:
+    url: >-
+      {{ quay_api_url | regex_replace('/+$', '') }}/api/v1/repository?namespace={{ quay_target_organization | urlencode }}{% if quay_repository_page_token | length > 0 %}&next_page={{ quay_repository_page_token | urlencode }}{% endif %}
+    method: GET
+    headers:
+      Authorization: "Bearer {{ quay_api_token }}"
+      Accept: application/json
+    return_content: true
+    validate_certs: "{{ quay_api_validate_certs }}"
+    status_code: 200
+  register: quay_repository_page_response
+  failed_when: false
+  no_log: true
+
+- name: Check repository-list response for {{ quay_target_organization }}
+  ansible.builtin.assert:
+    that:
+      - quay_repository_page_response.status | default(0) == 200
+      - quay_repository_page_response.json is defined
+      - quay_repository_page_response.json.repositories is defined
+      - quay_repository_page_response.json.repositories is sequence
+    fail_msg: >-
+      Could not list repositories in organization {{ quay_target_organization }}
+      (HTTP {{ quay_repository_page_response.status | default('no response') }}).
+      Verify the token can view repositories in this organization.
+
+- name: Accumulate repository names for {{ quay_target_organization }}
+  ansible.builtin.set_fact:
+    _quay_repository_list: >-
+      {{ _quay_repository_list + quay_repository_page_response.json.repositories }}
+
+- name: Fetch the next repository page for {{ quay_target_organization }}
+  ansible.builtin.include_tasks: list_repositories.yml
+  vars:
+    quay_repository_page_token: "{{ quay_repository_page_response.json.next_page }}"
+  when:
+    - quay_repository_page_response.json.next_page is defined
+    - quay_repository_page_response.json.next_page | length > 0

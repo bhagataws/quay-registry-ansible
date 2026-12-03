@@ -1,4 +1,5 @@
 ---
+# Request one repository page, including the continuation token when provided.
 - name: Fetch a page of repositories from {{ quay_target_organization }}
   ansible.builtin.uri:
     url: >-
@@ -14,6 +15,7 @@
   failed_when: false
   no_log: true
 
+# Verify the page request succeeded and returned a repository list.
 - name: Check repository-list response for {{ quay_target_organization }}
   ansible.builtin.assert:
     that:
@@ -26,11 +28,13 @@
       (HTTP {{ quay_repository_page_response.status | default('no response') }}).
       Verify the token can view repositories in this organization.
 
+# Append this page's repositories to the organization's accumulated list.
 - name: Accumulate repository names for {{ quay_target_organization }}
   ansible.builtin.set_fact:
     _quay_repository_list: >-
       {{ _quay_repository_list + quay_repository_page_response.json.repositories }}
 
+# If another page exists, include this task file again to fetch and append it.
 - name: Fetch the next repository page for {{ quay_target_organization }}
   ansible.builtin.include_tasks: list_repositories.yml
   vars:

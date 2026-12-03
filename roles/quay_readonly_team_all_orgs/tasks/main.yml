@@ -1,4 +1,5 @@
 ---
+# Check required values and ensure list variables have the expected types.
 - name: Validate Quay role settings
   ansible.builtin.assert:
     that:
@@ -12,6 +13,7 @@
       Set quay_api_url and quay_api_token, and provide lists for
       quay_organizations and quay_team_members.
 
+# Request the authenticated user's Quay profile to verify that the API token works.
 - name: Validate the Quay token and get the authenticated user's profile
   ansible.builtin.uri:
     url: "{{ quay_api_url | regex_replace('/+$', '') }}/api/v1/user/"
@@ -26,6 +28,7 @@
   failed_when: false
   no_log: true
 
+# Stop with a useful message if Quay rejected the token or the request failed.
 - name: Check Quay token validation response
   ansible.builtin.assert:
     that:
@@ -44,6 +47,7 @@
       API availability.
       {% endif %}
 
+# When organizations are discovered automatically, confirm the profile includes them.
 - name: Check organization discovery response
   ansible.builtin.assert:
     that:
@@ -56,6 +60,7 @@
       response format for this Quay version.
   when: quay_organizations | length == 0
 
+# Use the explicit organization list, or discover organizations this account administers.
 - name: Select organizations administered by the authenticated Quay user
   ansible.builtin.set_fact:
     _quay_readonly_team_organizations: >-
@@ -76,6 +81,7 @@
         | list
       }}
 
+# Require at least one organization before making team or repository changes.
 - name: Require at least one target organization
   ansible.builtin.assert:
     that:
@@ -84,6 +90,7 @@
       No target organizations were found. Set quay_organizations explicitly,
       or use a Quay account that administers at least one organization.
 
+# Create or update the named team in each organization with the member role.
 - name: Ensure the read-only team exists in every target organization
   ansible.builtin.uri:
     url: >-
@@ -107,6 +114,7 @@
   failed_when: false
   no_log: true
 
+# Confirm that Quay created or updated the team successfully in every organization.
 - name: Check team creation responses
   ansible.builtin.assert:
     that:
@@ -119,6 +127,7 @@
   loop_control:
     label: "{{ item.item }}"
 
+# Process each organization to grant read access on existing and future repositories.
 - name: Grant read access to existing and future repositories
   ansible.builtin.include_tasks: grant_org_repository_access.yml
   loop: "{{ _quay_readonly_team_organizations }}"
@@ -126,6 +135,7 @@
     loop_var: quay_target_organization
     label: "{{ quay_target_organization }}"
 
+# If usernames were supplied, add each user to the team in every target organization.
 - name: Add requested users to the read-only team
   ansible.builtin.uri:
     url: >-
@@ -149,6 +159,7 @@
   no_log: true
   when: quay_team_members | length > 0
 
+# Confirm that each requested user was added successfully.
 - name: Check team membership responses
   ansible.builtin.assert:
     that:

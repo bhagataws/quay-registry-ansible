@@ -1,13 +1,16 @@
 ---
+# Start an empty list that will collect all repositories in this organization.
 - name: Initialize repository listing for {{ quay_target_organization }}
   ansible.builtin.set_fact:
     _quay_repository_list: []
 
+# Fetch repository pages and collect their results before setting permissions.
 - name: List every repository in {{ quay_target_organization }}
   ansible.builtin.include_tasks: list_repositories.yml
   vars:
     quay_repository_page_token: ""
 
+# Set the team's permission to read on every existing repository.
 - name: Grant the team read permission on existing repositories
   ansible.builtin.uri:
     url: >-
@@ -31,6 +34,7 @@
   failed_when: false
   no_log: true
 
+# Stop if Quay rejected any repository permission update.
 - name: Check repository permission responses
   ansible.builtin.assert:
     that:
@@ -44,6 +48,7 @@
   loop_control:
     label: "{{ quay_target_organization }}/{{ item.item.name }}"
 
+# Retrieve the organization's default permissions to handle repositories created later.
 - name: Get default repository permissions for {{ quay_target_organization }}
   ansible.builtin.uri:
     url: >-
@@ -59,6 +64,7 @@
   failed_when: false
   no_log: true
 
+# Confirm the default-permission response has the expected structure.
 - name: Check default permission response for {{ quay_target_organization }}
   ansible.builtin.assert:
     that:
@@ -71,6 +77,7 @@
       {{ quay_target_organization }}
       (HTTP {{ quay_default_permissions_response.status | default('no response') }}).
 
+# Find default permission entries that belong to this Quay team.
 - name: Find the team default permission for {{ quay_target_organization }}
   ansible.builtin.set_fact:
     _quay_matching_team_prototypes: >-
@@ -82,6 +89,7 @@
         | list
       }}
 
+# Keep only team permissions that apply organization-wide, not user-triggered ones.
 - name: Select an organization-wide default permission for {{ quay_target_organization }}
   ansible.builtin.set_fact:
     _quay_global_team_prototypes: >-
@@ -99,6 +107,7 @@
         )
       }}
 
+# Create a team-wide read default if one does not already exist.
 - name: Create a default read permission for future repositories
   ansible.builtin.uri:
     url: >-
@@ -123,6 +132,7 @@
   no_log: true
   when: _quay_global_team_prototypes | length == 0
 
+# Confirm Quay created the new default permission successfully.
 - name: Check default permission creation response
   ansible.builtin.assert:
     that:
@@ -133,6 +143,7 @@
       (HTTP {{ quay_create_default_permission_response.status | default('no response') }}).
   when: _quay_global_team_prototypes | length == 0
 
+# Lower an existing organization-wide team default to read when needed.
 - name: Update the existing default permission to read-only
   ansible.builtin.uri:
     url: >-
@@ -156,6 +167,7 @@
     - _quay_global_team_prototypes | length > 0
     - _quay_global_team_prototypes[0].role != 'read'
 
+# Confirm Quay updated the existing default permission successfully.
 - name: Check default permission update response
   ansible.builtin.assert:
     that:

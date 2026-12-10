@@ -1,56 +1,73 @@
 # quay_readonly_team_all_orgs
 
-Creates a Quay organization team named `quay-admin` with the `member` role.
-In Quay, a team is scoped to one organization; the role creates one team for
-each target organization. A team role alone does not grant access to every
-repository, so the role also grants the team `read` permission on each existing
-repository and configures a default `read` permission for future repositories.
-Team members can pull images but cannot push or create repositories through
-these permissions.
+This Ansible role sets up pull-only access for a Quay team in one or more
+organizations. In each target organization, it creates or updates the team
+named `quay-wiz` (the default) with the `member` team role, grants the team
+`read` permission on all existing repositories, and sets its organization-wide
+default permission to `read` for future repositories.
+
+The role does **not** create Quay user accounts or a Quay-wide/global group.
+Quay teams belong to individual organizations. If `quay_team_members` is
+provided, each listed, already-existing Quay username is added to the team in
+every target organization. Existing team members are retained. The team can
+pull images, but these permissions do not allow it to push images or create
+repositories. If the team already has a higher repository permission, this
+role changes it to `read`.
 
 ## Requirements
 
-- An API token for a Quay account with administrator permissions in every
-  target organization.
-- The account must have permission to administer users/team membership and
-  repository permissions in every target organization.
-- To add users with `quay_team_members`, every listed account must already exist.
-- The Ansible controller must be able to reach the Quay API over HTTPS.
+- Ansible installed on the controller that runs the playbook. The role uses
+  Ansible built-in modules and does not require an additional collection.
+- Network access from the controller to the Quay API over HTTPS.
+- A valid Quay OAuth bearer token for an account that can administer teams,
+  membership, and repository permissions in every target organization.
+- Any usernames listed in `quay_team_members` must already exist in Quay.
+- A trusted TLS certificate for the Quay endpoint, unless certificate
+  validation is intentionally disabled.
 
 ## Variables
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `quay_api_url` | `""` | Quay base URL, without `/api/v1`. Required. |
-| `quay_api_token` | `""` | Quay OAuth bearer token. Required; store it in Ansible Vault or inject it through a secret environment variable. |
-| `quay_api_validate_certs` | `true` | Validate Quay's TLS certificate. |
-| `quay_team_name` | `quay-admin` | Team name created in each organization. |
-| `quay_organizations` | `[]` | Explicit organization names. If empty, discover organizations for which the authenticated account is an administrator. |
-| `quay_team_members` | `[]` | Existing Quay usernames to add to every team. Existing team members are retained. |
+| `quay_api_url` | `https://quay-crc.cafeco.in` | Quay base URL, without `/api/v1`. Must be set to your Quay instance URL if different. |
+| `quay_api_token` | `""` | Quay OAuth bearer token. Required. The example playbook reads it from the `QUAY_API_TOKEN` environment variable. Store it securely, such as with Ansible Vault or a secret manager. |
+| `quay_api_validate_certs` | `true` | Validate Quay's TLS certificate. Prefer installing/trusting the correct CA rather than disabling validation. |
+| `quay_team_name` | `quay-wiz` | Name of the team created or updated in each target organization. |
+| `quay_organizations` | `[]` | Organization names to target. If empty, discover organizations visible to the token's account where it is an organization administrator. |
+| `quay_team_members` | `[]` | Existing Quay usernames to add to the team in every target organization. |
 
-With automatic discovery, this role can only find organizations visible to the
-token's account and will target those where that account is an organization
-administrator. To cover a specific set, pass it in `quay_organizations`; the
-token must still be able to administer every listed organization. This is not a
-Quay-wide global group, and it does not automatically include organizations
-outside the account's visibility.
-The role changes this team's permission to `read` on existing repositories and
-sets its default repository permission to `read`; a previously higher
-permission for this team is reduced. New organizations created after the role
-runs are not discovered until the role is run again.
+When organizations are discovered automatically, only organizations visible to
+the token's account and administered by that account are targeted. Set
+`quay_organizations` explicitly to select specific organizations; the token
+must still be able to administer each one. Organizations created later are not
+included until the playbook is run again.
 
-## Example
+## Run the playbook
 
-Set `QUAY_API_TOKEN` in the environment (or replace the example token lookup
-with an Ansible Vault variable), then run:
+From the repository root, install Ansible if it is not already available, then
+provide the token to the example playbook. This prompts without echoing the
+token:
 
 ```sh
+read -rsp "Quay API token: " QUAY_API_TOKEN
+echo
+export QUAY_API_TOKEN
 ANSIBLE_ROLES_PATH=roles ansible-playbook -i localhost, examples/apply_quay_readonly_team.yml
+unset QUAY_API_TOKEN
 ```
 
-Add an existing scanner user to every team by setting `quay_team_members`:
+The example targets organizations discovered for the authenticated account
+and does not add any users by default. To use a different Quay URL, choose
+specific organizations, or add existing users, pass variable overrides:
 
-```yaml
-quay_team_members:
-  - image-scanner
+```sh
+ANSIBLE_ROLES_PATH=roles ansible-playbook -i localhost, \
+  examples/apply_quay_readonly_team.yml \
+  -e '{"quay_api_url":"https://quay.example.com","quay_organizations":["org-a","org-b"],"quay_team_members":["image-scanner"]}'
 ```
+
+The command above creates or updates the default `quay-wiz` team in `org-a` and
+`org-b`, grants it read access to existing and future repositories, and adds
+`image-scanner` to both teams. Omit `quay_organizations` or set it to `[]` to
+use organization discovery instead. To change the team name, include
+`"quay_team_name":"your-team-name"` in the extra variables.
